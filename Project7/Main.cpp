@@ -8,6 +8,7 @@
 #include "imgui_impl_win32.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <iomanip>
 #include <numeric>
@@ -19,6 +20,7 @@
 #include "Academy.h"
 #include "Data.h"
 #include "Simulator.h"
+#include "TransferMarket.h"
 
 // DirectX 11 globals
 static ID3D11Device*           g_pd3dDevice = nullptr;
@@ -196,6 +198,12 @@ struct AppState {
 
     std::vector<std::string> rndLogs;
     std::vector<std::string> academyLogs;
+    std::vector<std::string> transferLogs;
+
+    int transferTargetSeat = 2;
+    int transferContractYears = 2;
+    bool transferSalaryBoost = false;
+    char transferSearchBuf[64] = "";
 
     bool hasRaceSession = false;
     RaceSession raceSession;
@@ -217,16 +225,19 @@ struct AppState {
 
 static void renderTeamSelectScreen(AppState& app) {
     // Top Title Banner
-    ImGui::BeginChild("TeamSelectHeader", ImVec2(0, 64), true,
+    ImGui::BeginChild("TeamSelectHeader", ImVec2(0, 78), true,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::BeginGroup();
     ImGui::SetWindowFontScale(1.35f);
     ImGui::TextColored(ImVec4(0.94f, 0.15f, 0.15f, 1.0f), "FORMULA 1 TEAM MANAGEMENT SIMULATOR");
     ImGui::SetWindowFontScale(1.0f);
+    ImGui::TextDisabled("11 Constructors  |  10-Race Calendar  |  Cost Cap $215.0M  |  3-Tier Engine & Junior Academy");
+    ImGui::EndGroup();
     ImGui::SameLine(ImGui::GetWindowWidth() - 135.0f);
-    if (accentButton("Exit Game", ImVec2(115, 34))) {
+    ImGui::SetCursorPosY((78.0f - 36.0f) * 0.5f);
+    if (accentButton("Exit Game", ImVec2(115, 36))) {
         app.shouldExit = true;
     }
-    ImGui::TextDisabled("11 Constructors  |  10-Race Calendar  |  Cost Cap $215.0M  |  3-Tier Engine & Junior Academy");
     ImGui::EndChild();
 
     ImGui::Spacing();
@@ -289,6 +300,7 @@ static void renderTeamSelectScreen(AppState& app) {
             app.screen = AppScreen::Dashboard;
             app.rndLogs.clear();
             app.academyLogs.clear();
+            app.transferLogs.clear();
             app.hasRaceSession = false;
             app.rndLogs.push_back("Took charge of " + t.name + " (OVR " + std::to_string(r.ovr) + ").");
         }
@@ -490,8 +502,8 @@ static void renderDriverCard(const char* seatLabel, const DriverStats& d) {
     ImGui::Separator();
     ImGui::Text("QUAL: %d   RACE: %d   CONS: %d (Eff: %d)   COMPOSURE: %d",
                 d.qual, d.race, d.cons, d.effectiveCons(), d.composure);
-    ImGui::Text("POT: %d   LEARN: %d   BACKING: %d   Salary: $%.1fM   Trajectory: %s",
-                d.pot, d.learn, d.backing, d.salaryM, trajectoryToString(d.trajectory).c_str());
+    ImGui::Text("POT: %d   LEARN: %d   BACKING: %d   Salary: $%.1fM   Contract: %dY   Traj: %s",
+                d.pot, d.learn, d.backing, d.salaryM, d.contractYears, trajectoryToString(d.trajectory).c_str());
     if (d.rookieNerves > 0) {
         ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.20f, 1.0f),
                            "Rookie Debut Penalty: -%d CONS (fades with race experience)", d.rookieNerves);
@@ -956,6 +968,205 @@ static void renderRaceTab(AppState& app, TeamData& player, const Track& nextTrac
     ImGui::Columns(1);
 }
 
+static void renderTransferMarketTab(AppState& app, TeamData& player) {
+    // Top: Current Lineup Contracts & Offer Terms
+    ImGui::Columns(3, "TransferTopCols", false);
+    ImGui::SetColumnWidth(0, ImGui::GetWindowWidth() * 0.34f);
+    ImGui::SetColumnWidth(1, ImGui::GetWindowWidth() * 0.34f);
+
+    auto drawContractCard = [&](int seatNum, const DriverStats& d) {
+        ImGui::PushID(seatNum);
+        ImGui::BeginChild("ContractCard", ImVec2(0, 100), true,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        int ovr = static_cast<int>(std::lround(calcDriverIndividual(d)));
+        ImGui::Text("Seat #%d: %s  (OVR %d | Age %d)", seatNum, d.name.c_str(), ovr, d.age);
+        ImVec4 ctrCol = (d.contractYears <= 0) ? ImVec4(0.95f, 0.25f, 0.25f, 1.0f)
+                      : (d.contractYears == 1 ? ImVec4(0.95f, 0.78f, 0.18f, 1.0f) : ImVec4(0.35f, 0.90f, 0.50f, 1.0f));
+        ImGui::TextColored(ctrCol, "Contract: %d yr%s", d.contractYears, d.contractYears == 1 ? "" : "s");
+        ImGui::SameLine();
+        ImGui::TextDisabled(" | Sal $%.1fM | Val $%.1fM", d.salaryM, calcDriverMarketValueM(d));
+
+        double renFee = calcRenewalFeeM(d);
+        bool canRenew = (d.contractYears < 5) && (player.budgetRemainingM >= renFee);
+        if (!canRenew) ImGui::BeginDisabled();
+        char btnLbl[48];
+        std::snprintf(btnLbl, sizeof(btnLbl), "Renew +2Y ($%.1fM)", renFee);
+        if (ImGui::Button(btnLbl, ImVec2(-1, 28))) {
+            app.transferLogs.insert(app.transferLogs.begin(), renewDriverContract(player, seatNum, 2));
+        }
+        if (!canRenew) ImGui::EndDisabled();
+        ImGui::EndChild();
+        ImGui::PopID();
+    };
+
+    drawContractCard(1, player.driver1);
+    ImGui::NextColumn();
+    drawContractCard(2, player.driver2);
+    ImGui::NextColumn();
+
+    ImGui::BeginChild("TransferTerms", ImVec2(0, 100), true,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::Text("REPLACE SEAT & TERMS");
+
+    auto seatToggleBtn = [&](const char* label, int seatVal, float w) {
+        bool active = (app.transferTargetSeat == seatVal);
+        if (active) {
+            if (accentButton(label, ImVec2(w, 26))) app.transferTargetSeat = seatVal;
+        } else {
+            if (ImGui::Button(label, ImVec2(w, 26))) app.transferTargetSeat = seatVal;
+        }
+    };
+    float halfW = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+    seatToggleBtn("Seat #1", 1, halfW);
+    ImGui::SameLine();
+    seatToggleBtn("Seat #2", 2, halfW);
+
+    ImGui::Text("Length:");
+    ImGui::SameLine();
+    if (ImGui::RadioButton("1Y", app.transferContractYears == 1)) app.transferContractYears = 1;
+    ImGui::SameLine();
+    if (ImGui::RadioButton("2Y", app.transferContractYears == 2)) app.transferContractYears = 2;
+    ImGui::SameLine();
+    if (ImGui::RadioButton("3Y", app.transferContractYears == 3)) app.transferContractYears = 3;
+    ImGui::SameLine();
+    ImGui::Checkbox("+20%", &app.transferSalaryBoost);
+    ImGui::EndChild();
+    ImGui::Columns(1);
+
+    ImGui::Spacing();
+
+    float logH = 92.0f;
+    float midH = std::max(210.0f, ImGui::GetContentRegionAvail().y - logH - 12.0f);
+
+    ImGui::Columns(2, "TransferMarketSplit", true);
+    ImGui::SetColumnWidth(0, ImGui::GetWindowWidth() * 0.43f);
+
+    // Left: Free Agents Pool
+    ImGui::Text("FREE AGENTS MARKET (%zu AVAILABLE)", freeAgents.size());
+    if (ImGui::BeginTable("FreeAgentsTable", 7,
+        ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp,
+        ImVec2(0, midH - 26.0f))) {
+        ImGui::TableSetupColumn("Driver", ImGuiTableColumnFlags_WidthFixed, 108);
+        ImGui::TableSetupColumn("Age", ImGuiTableColumnFlags_WidthFixed, 34);
+        ImGui::TableSetupColumn("OVR", ImGuiTableColumnFlags_WidthFixed, 38);
+        ImGui::TableSetupColumn("POT", ImGuiTableColumnFlags_WidthFixed, 38);
+        ImGui::TableSetupColumn("Sal", ImGuiTableColumnFlags_WidthFixed, 48);
+        ImGui::TableSetupColumn("Fee", ImGuiTableColumnFlags_WidthFixed, 48);
+        ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableHeadersRow();
+
+        for (size_t i = 0; i < freeAgents.size(); ++i) {
+            const DriverStats& fa = freeAgents[i];
+            int ovr = static_cast<int>(std::lround(calcDriverIndividual(fa)));
+            double fee = calcFreeAgentSignFeeM(fa) + (app.transferSalaryBoost ? 1.0 : 0.0);
+            const DriverStats& curSeat = (app.transferTargetSeat == 1) ? player.driver1 : player.driver2;
+            double newSal = std::round((fa.salaryM * (app.transferSalaryBoost ? 1.15 : 1.0)) * 10.0) / 10.0;
+            double upfront = fee + std::max(0.0, newSal - curSeat.salaryM) * 0.5;
+
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0); ImGui::Text("%s", fa.name.c_str());
+            ImGui::TableSetColumnIndex(1); ImGui::Text("%d", fa.age);
+            ImGui::TableSetColumnIndex(2); ImGui::Text("%d", ovr);
+            ImGui::TableSetColumnIndex(3); ImGui::Text("%d", fa.pot);
+            ImGui::TableSetColumnIndex(4); ImGui::Text("$%.1fM", newSal);
+            ImGui::TableSetColumnIndex(5); ImGui::Text("$%.1fM", upfront);
+            ImGui::TableSetColumnIndex(6);
+            ImGui::PushID(static_cast<int>(2000 + i));
+            bool canAfford = player.budgetRemainingM >= upfront;
+            if (!canAfford) ImGui::BeginDisabled();
+            if (accentButton("Sign", ImVec2(-1, 0))) {
+                app.transferLogs.insert(app.transferLogs.begin(),
+                    signFreeAgentToSeat(player, i, app.transferTargetSeat, app.transferContractYears, app.transferSalaryBoost));
+                ImGui::PopID();
+                break;
+            }
+            if (!canAfford) ImGui::EndDisabled();
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+
+    // Right: Rival Drivers (Buyout / Poaching)
+    ImGui::NextColumn();
+    ImGui::Text("RIVAL DRIVERS (BUYOUT & POACHING)");
+    ImGui::SameLine(ImGui::GetColumnWidth() - 210.0f);
+    ImGui::SetNextItemWidth(190.0f);
+    ImGui::InputTextWithHint("##TransferFilter", "Filter driver / team...", app.transferSearchBuf, sizeof(app.transferSearchBuf));
+
+    auto containsCI = [](const std::string& hay, const char* needle) {
+        if (!needle || needle[0] == '\0') return true;
+        std::string h = hay, n = needle;
+        for (char& c : h) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        for (char& c : n) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return h.find(n) != std::string::npos;
+    };
+
+    if (ImGui::BeginTable("RivalDriversTable", 8,
+        ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp,
+        ImVec2(0, midH - 26.0f))) {
+        ImGui::TableSetupColumn("Driver", ImGuiTableColumnFlags_WidthFixed, 102);
+        ImGui::TableSetupColumn("Team", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("Age", ImGuiTableColumnFlags_WidthFixed, 32);
+        ImGui::TableSetupColumn("OVR", ImGuiTableColumnFlags_WidthFixed, 36);
+        ImGui::TableSetupColumn("Ctr", ImGuiTableColumnFlags_WidthFixed, 34);
+        ImGui::TableSetupColumn("Buyout", ImGuiTableColumnFlags_WidthFixed, 56);
+        ImGui::TableSetupColumn("Int%", ImGuiTableColumnFlags_WidthFixed, 42);
+        ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, 68);
+        ImGui::TableHeadersRow();
+
+        bool transferDone = false;
+        for (size_t ti = 0; ti < teams.size() && !transferDone; ++ti) {
+            if (ti == app.playerIdx) continue;
+            const TeamData& rival = teams[ti];
+            for (int seat = 1; seat <= 2 && !transferDone; ++seat) {
+                const DriverStats& rd = (seat == 1) ? rival.driver1 : rival.driver2;
+                if (!containsCI(rd.name, app.transferSearchBuf) && !containsCI(rival.name, app.transferSearchBuf)) {
+                    continue;
+                }
+                int ovr = static_cast<int>(std::lround(calcDriverIndividual(rd)));
+                double buyout = calcContractBuyoutM(rd);
+                const DriverStats& buyerCur = (app.transferTargetSeat == 1) ? player.driver1 : player.driver2;
+                double newSal = std::round((rd.salaryM * (app.transferSalaryBoost ? 1.20 : 1.05)) * 10.0) / 10.0;
+                double totalCost = buyout + std::max(0.0, newSal - buyerCur.salaryM) * 0.5;
+                int interest = calcTransferInterestPct(player, rival, rd, app.transferSalaryBoost);
+
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0); ImGui::Text("%s", rd.name.c_str());
+                ImGui::TableSetColumnIndex(1); ImGui::TextColored(getTeamColor(rival.name), "%s", rival.name.c_str());
+                ImGui::TableSetColumnIndex(2); ImGui::Text("%d", rd.age);
+                ImGui::TableSetColumnIndex(3); ImGui::Text("%d", ovr);
+                ImGui::TableSetColumnIndex(4); ImGui::Text("%dY", rd.contractYears);
+                ImGui::TableSetColumnIndex(5); ImGui::Text("$%.1fM", totalCost);
+                ImGui::TableSetColumnIndex(6);
+                ImGui::TextColored(interest >= 70 ? ImVec4(0.30f, 0.90f, 0.45f, 1.0f)
+                                   : (interest >= 45 ? ImVec4(0.95f, 0.78f, 0.18f, 1.0f) : ImVec4(0.95f, 0.35f, 0.35f, 1.0f)),
+                                   "%d%%", interest);
+                ImGui::TableSetColumnIndex(7);
+                ImGui::PushID(static_cast<int>(3000 + ti * 2 + seat));
+                bool canAfford = player.budgetRemainingM >= totalCost;
+                if (!canAfford) ImGui::BeginDisabled();
+                if (ImGui::Button("Buyout", ImVec2(-1, 0))) {
+                    app.transferLogs.insert(app.transferLogs.begin(),
+                        poachRivalDriver(teams, app.playerIdx, ti, seat, app.transferTargetSeat,
+                                         app.transferContractYears, app.transferSalaryBoost, app.rng));
+                    transferDone = true;
+                }
+                if (!canAfford) ImGui::EndDisabled();
+                ImGui::PopID();
+            }
+        }
+        ImGui::EndTable();
+    }
+    ImGui::Columns(1);
+
+    ImGui::Spacing();
+    ImGui::BeginChild("TransferLogBox", ImVec2(0, -1), true);
+    for (const auto& log : app.transferLogs) {
+        ImGui::TextWrapped("- %s", log.c_str());
+    }
+    ImGui::EndChild();
+}
+
 static void renderStandingsTab(const AppState& app) {
     std::vector<size_t> order(teams.size());
     std::iota(order.begin(), order.end(), 0);
@@ -1196,13 +1407,15 @@ static void renderEndOfSeasonScreen(AppState& app) {
         return ImVec4(0.85f, 0.85f, 0.88f, 1.0f);
     };
 
+    float tablesH = sum.transferNotes.empty() ? -1.0f : std::max(260.0f, ImGui::GetContentRegionAvail().y - 115.0f);
+
     ImGui::Columns(2, "EndSeasonTables", true);
     ImGui::SetColumnWidth(0, ImGui::GetWindowWidth() * 0.58f);
 
     ImGui::Text("CONSTRUCTORS' CHAMPIONSHIP & PIPELINE");
     if (ImGui::BeginTable("SeasonSumTable", 5,
         ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp,
-        ImVec2(0, -1))) {
+        ImVec2(0, tablesH))) {
         ImGui::TableSetupColumn("Pos", ImGuiTableColumnFlags_WidthFixed, 42);
         ImGui::TableSetupColumn("Team", ImGuiTableColumnFlags_WidthFixed, 120);
         ImGui::TableSetupColumn("Pts", ImGuiTableColumnFlags_WidthFixed, 52);
@@ -1230,7 +1443,7 @@ static void renderEndOfSeasonScreen(AppState& app) {
     ImGui::Text("DRIVERS' CHAMPIONSHIP");
     if (ImGui::BeginTable("SeasonDriverTable", 5,
         ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp,
-        ImVec2(0, -1))) {
+        ImVec2(0, tablesH))) {
         ImGui::TableSetupColumn("Pos", ImGuiTableColumnFlags_WidthFixed, 42);
         ImGui::TableSetupColumn("Driver", ImGuiTableColumnFlags_WidthFixed, 120);
         ImGui::TableSetupColumn("Team", ImGuiTableColumnFlags_WidthStretch);
@@ -1251,6 +1464,16 @@ static void renderEndOfSeasonScreen(AppState& app) {
         ImGui::EndTable();
     }
     ImGui::Columns(1);
+
+    if (!sum.transferNotes.empty()) {
+        ImGui::Spacing();
+        ImGui::TextColored(ImVec4(0.35f, 0.85f, 0.95f, 1.0f), "SILLY SEASON TRANSFER WIRE");
+        ImGui::BeginChild("SillySeasonWire", ImVec2(0, -1), true);
+        for (const auto& tn : sum.transferNotes) {
+            ImGui::TextWrapped("• %s", tn.c_str());
+        }
+        ImGui::EndChild();
+    }
 }
 
 static void renderDashboardScreen(AppState& app, double dt) {
@@ -1359,6 +1582,10 @@ static void renderDashboardScreen(AppState& app, double dt) {
         }
         if (ImGui::BeginTabItem("Junior Academy & Drivers")) {
             renderAcademyTab(app, player);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Transfer Market")) {
+            renderTransferMarketTab(app, player);
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Tier 2: Race Weekend")) {

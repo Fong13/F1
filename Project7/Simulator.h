@@ -2,6 +2,7 @@
 
 #include "Academy.h"
 #include "Data.h"
+#include "TransferMarket.h"
 #include <algorithm>
 #include <iomanip>
 #include <iostream>
@@ -1088,6 +1089,7 @@ struct SeasonSummary {
     bool regReset = false;
     std::vector<SeasonRowSummary> rows;
     std::vector<DriverSeasonSummary> driverRows;
+    std::vector<std::string> transferNotes;
 };
 
 inline SeasonSummary runEndOfSeasonSummary(
@@ -1147,6 +1149,9 @@ inline SeasonSummary runEndOfSeasonSummary(
         row.ovrAfter = calculateTeamOVR(t).ovr;
         sum.rows.push_back(std::move(row));
     }
+
+    // Run Silly Season (contract expiry, renewals, AI driver transfers)
+    sum.transferNotes = runEndOfSeasonTransferMarket(allTeams, rng);
 
     return sum;
 }

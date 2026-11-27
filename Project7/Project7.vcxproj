@@ -159,6 +159,7 @@
     <ClInclude Include="Academy.h" />
     <ClInclude Include="Data.h" />
     <ClInclude Include="Simulator.h" />
+    <ClInclude Include="TransferMarket.h" />
     <ClInclude Include="imgui\imconfig.h" />
     <ClInclude Include="imgui\imgui.h" />
     <ClInclude Include="imgui\imgui_internal.h" />

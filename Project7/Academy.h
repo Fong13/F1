@@ -131,6 +131,7 @@ inline std::string promoteJuniorToSeat(TeamData& team, size_t juniorIndex, int s
 
     DriverStats outgoing = (seatNumber == 1) ? team.driver1 : team.driver2;
     promoted.stage = JuniorStage::F1Main;
+    promoted.contractYears = 3;
     // Rookie Debut milestone: CONS starts temporarily lower under F1 race pressure
     if (promoted.seasonsInF1 == 0) {
         promoted.rookieNerves = std::clamp(8 - promoted.composure / 20, 2, 7);
@@ -147,10 +148,15 @@ inline std::string promoteJuniorToSeat(TeamData& team, size_t juniorIndex, int s
         team.driver2 = promoted;
     }
 
-    // Displaced veteran/driver moves to Reserve if younger, otherwise retires/leaves
-    if (outgoing.age <= 27) {
+    // Displaced veteran/driver moves to Reserve if younger & academy has room, otherwise enters Free Agency
+    if (outgoing.age <= 27 && static_cast<int>(team.academy.size()) < 5) {
         outgoing.stage = JuniorStage::Reserve;
+        outgoing.contractYears = 1;
         team.academy.push_back(outgoing);
+    } else {
+        outgoing.stage = JuniorStage::F1Main;
+        outgoing.contractYears = 0;
+        freeAgents.push_back(outgoing);
     }
 
     double netCapDelta = salarySaved + backingGain;
@@ -404,6 +410,7 @@ inline std::vector<std::string> processEndOfSeasonDrivers(TeamData& team, std::m
                 DriverStats replacement = team.academy[bestIdx];
                 team.academy.erase(team.academy.begin() + static_cast<std::ptrdiff_t>(bestIdx));
                 replacement.stage = JuniorStage::F1Main;
+                replacement.contractYears = 2;
                 if (replacement.seasonsInF1 == 0) {
                     replacement.rookieNerves = std::clamp(8 - replacement.composure / 20, 2, 7);
                 }
@@ -411,11 +418,26 @@ inline std::vector<std::string> processEndOfSeasonDrivers(TeamData& team, std::m
                 notes.push_back(retiredName + " RETIRED at age " + std::to_string(retiredAge)
                                 + " (" + std::to_string(retiredSeasons) + " F1 seasons)! Promoted "
                                 + replacement.name + " to Seat #" + std::to_string(seatNum) + ".");
+            } else if (!freeAgents.empty()) {
+                size_t bestFa = 0;
+                double bestOvr = -1.0;
+                for (size_t i = 0; i < freeAgents.size(); ++i) {
+                    double ovr = calcDriverIndividual(freeAgents[i]);
+                    if (ovr > bestOvr) { bestOvr = ovr; bestFa = i; }
+                }
+                DriverStats fa = freeAgents[bestFa];
+                freeAgents.erase(freeAgents.begin() + static_cast<std::ptrdiff_t>(bestFa));
+                fa.stage = JuniorStage::F1Main;
+                fa.contractYears = 2;
+                seatDrv = fa;
+                notes.push_back(retiredName + " RETIRED at age " + std::to_string(retiredAge)
+                                + "! Signed free agent " + fa.name + " to Seat #" + std::to_string(seatNum) + ".");
             } else {
                 // Fallback: sign a free-agent driver so team always has 2 cars
-                static const char* freeAgents[] = {"F. Vesti", "L. Sargeant", "V. Martins", "Z. Zhou", "K. Magnussen", "F. Drugovich"};
+                static const char* freeAgentsPool[] = {"F. Vesti", "L. Sargeant", "V. Martins", "Z. Zhou", "K. Magnussen", "F. Drugovich"};
                 int idx = static_cast<int>(roll(rng) * 6) % 6;
-                DriverStats fa = makeMainDriver(freeAgents[idx], 24, 78, 79, 78, 84, 55, 78, 60, 3.0, 1);
+                DriverStats fa = makeMainDriver(freeAgentsPool[idx], 24, 78, 79, 78, 84, 55, 78, 60, 3.0, 1);
+                fa.contractYears = 2;
                 seatDrv = fa;
                 notes.push_back(retiredName + " RETIRED at age " + std::to_string(retiredAge)
                                 + "! Signed free agent " + fa.name + " to Seat #" + std::to_string(seatNum) + ".");

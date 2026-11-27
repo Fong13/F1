@@ -35,6 +35,7 @@ struct DriverStats {
     int backing = 40;      // 0-100 financial sponsor backing
 
     double salaryM = 5.0;  // Annual salary in $M (counts toward Cost Cap management)
+    int contractYears = 2; // Remaining contract duration in seasons (0 = expiring)
     JuniorStage stage = JuniorStage::F1Main;
     CareerTrajectory trajectory = CareerTrajectory::Normal;
 
@@ -163,6 +164,7 @@ inline TeamRating calculateTeamOVR(const TeamData& team) {
 
 inline std::vector<TeamData> teams;
 inline std::vector<Track> calendar;
+inline std::vector<DriverStats> freeAgents;
 
 inline DriverStats makeMainDriver(
     const std::string& name, int age,
@@ -181,6 +183,7 @@ inline DriverStats makeMainDriver(
     d.composure = composure;
     d.backing = backing;
     d.salaryM = salaryM;
+    d.contractYears = 1 + (seasonsInF1 % 3);
     d.stage = JuniorStage::F1Main;
     d.seasonsInF1 = seasonsInF1;
     d.racesDriven = seasonsInF1 * 20;
@@ -358,6 +361,22 @@ inline void loadData() {
         {"Singapore",   62, 0.85, 1.10, 0.25, 0.050,  87.3},  // ~1:27.3
         {"Abu Dhabi",   58, 0.55, 0.95, 0.02, 0.020,  82.6}   // ~1:22.6
     };
+
+    // Free Agent Driver Market pool
+    freeAgents = {
+        makeMainDriver("Y. Tsunoda",    26, 82, 82, 79, 86, 48, 79, 76, 4.5, 5),
+        makeMainDriver("J. Doohan",     23, 78, 78, 76, 86, 68, 78, 66, 2.2, 1),
+        makeMainDriver("T. Pourchaire", 23, 79, 78, 77, 88, 72, 80, 62, 2.0, 0),
+        makeMainDriver("D. Ricciardo",  37, 79, 80, 79, 85, 22, 86, 88, 6.0, 14),
+        makeMainDriver("K. Magnussen",  34, 78, 80, 77, 83, 25, 83, 70, 4.0, 10),
+        makeMainDriver("Z. Zhou",       27, 77, 78, 80, 82, 42, 81, 86, 3.0, 3),
+        makeMainDriver("M. Schumacher", 27, 78, 77, 77, 84, 52, 79, 74, 2.5, 2),
+        makeMainDriver("L. Sargeant",   26, 75, 75, 73, 81, 50, 74, 68, 1.5, 2),
+        makeMainDriver("P. Fittipaldi", 30, 74, 75, 76, 79, 35, 80, 72, 1.2, 1)
+    };
+    for (auto& fa : freeAgents) {
+        fa.contractYears = 0;
+    }
 }
 // Utility function to compute OVR directly from raw pillar values
 inline int computeOVRFromValues(int BUD, int INF, int ENG, int AERO, int PACE, int DEV, int QUAL1, int RACE1, int CONS1, int QUAL2, int RACE2, int CONS2, int STRAT, int PIT, int REL) {
